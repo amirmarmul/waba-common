@@ -10,6 +10,11 @@ import { ChannelEvent } from "./ChannelEvent";
 export { Channel, ChannelWrapper };
 
 export abstract class Event<T> implements EventContract {
+  private static exchangeSetups = new WeakMap<
+    ChannelWrapper,
+    Map<string, Promise<void>>
+  >();
+
   protected connection: AmqpConnectionManager;
   protected channel: ChannelWrapper;
   protected priority: number;
@@ -26,9 +31,39 @@ export abstract class Event<T> implements EventContract {
 
   init() {
     this.channel = ChannelEvent.getChannel("publisher");
-    this.channel.addSetup(this.setup.bind(this));
+    this.registerSetup(this.channel);
 
     return this;
+  }
+
+  protected registerSetup(channel: ChannelWrapper): void {
+    // Custom setup overrides may depend on per-event state.
+    if (this.setup !== Event.prototype.setup) {
+      channel.addSetup(this.setup.bind(this));
+      return;
+    }
+
+    let setups = Event.exchangeSetups.get(channel);
+    if (!setups) {
+      setups = new Map();
+      Event.exchangeSetups.set(channel, setups);
+    }
+    if (setups.has(this.exchange)) return;
+
+    const exchange = this.exchange;
+    const setup = (setupChannel: Channel) => {
+      setupChannel.assertExchange(exchange, "topic", { durable: false });
+    };
+
+    const pending = Promise.resolve(channel.addSetup(setup)).then(
+      () => undefined
+    );
+    setups.set(this.exchange, pending);
+    pending.catch(() => {
+      if (setups!.get(exchange) === pending) {
+        setups!.delete(exchange);
+      }
+    });
   }
 
   protected setup(channel: Channel): void {
