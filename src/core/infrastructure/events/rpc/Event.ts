@@ -1,4 +1,4 @@
-import { logger, UniqueId, Event as BaseEvent, Channel } from "@/core";
+import { logger, UniqueId, Event as BaseEvent, Channel, ChannelWrapper } from "@/core";
 import { setTimeout } from "timers/promises";
 
 export abstract class Event<T> extends BaseEvent<T> {
@@ -11,6 +11,19 @@ export abstract class Event<T> extends BaseEvent<T> {
 
   public setup(channel: Channel): void {
     channel.assertQueue(this.exclusiveQueue, { exclusive: true });
+  }
+
+  protected registerSetup(channel: ChannelWrapper): void {
+    const setup = (setupChannel: Channel) => {
+      setupChannel.assertQueue(this.exclusiveQueue, { exclusive: true });
+    };
+
+    // The exclusive reply queue belongs to a single RPC call, so its setup
+    // must not stay registered on the shared publisher channel.
+    void channel
+      .addSetup(setup)
+      .then(() => channel.removeSetup(setup))
+      .catch(() => undefined);
   }
 
   public publish<Response>(options = {}): Promise<Response> {
