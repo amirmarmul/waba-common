@@ -6,10 +6,10 @@ on:
 
 permissions:
   id-token: write  # Required for OIDC
-  contents: write  # Required to create/upload GitHub Releases
+  contents: read
 
 jobs:
-  build-and-publish:
+  publish-npm:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -49,20 +49,4 @@ jobs:
       - name: Publish to npmjs
         env:
           TARBALL: ${{ steps.pack.outputs.tarball }}
-        run: npm publish "${TARBALL}" --access=public
-
-      - name: Upload asset to GitHub Release
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.ref_name }}
-          TARBALL: ${{ steps.pack.outputs.tarball }}
-        run: |
-          if gh release view "${TAG}" >/dev/null 2>&1; then
-            gh release upload "${TAG}" "${TARBALL}" --clobber
-          else
-            EXTRA_ARGS=()
-            if [[ "${TAG}" == *-* ]]; then
-              EXTRA_ARGS+=(--prerelease)
-            fi
-            gh release create "${TAG}" "${TARBALL}" --title "${TAG}" --generate-notes "${EXTRA_ARGS[@]}"
-          fi
+        run: npm publish "./${TARBALL}" --access=public

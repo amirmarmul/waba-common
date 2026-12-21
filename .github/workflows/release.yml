@@ -1,0 +1,61 @@
+name: Create GitHub Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write  # Required to create/upload GitHub Releases
+
+jobs:
+  github-release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: npm install
+      - run: npm run build --if-present
+
+      - name: Sync version from tag
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          node -e "
+            const fs = require('fs');
+            const path = 'dist/package.json';
+            const version = process.env.TAG.replace(/^v/, '');
+            if (!/^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$/.test(version)) {
+              throw new Error('Invalid semver version from tag: ' + process.env.TAG);
+            }
+            const pkg = JSON.parse(fs.readFileSync(path, 'utf8'));
+            pkg.version = version;
+            fs.writeFileSync(path, JSON.stringify(pkg, null, 2) + '\n');
+            console.log('Synced dist/package.json version to', version);
+          "
+
+      - name: Pack distribution tarball
+        id: pack
+        run: |
+          mkdir -p release-assets
+          npm pack dist/ --pack-destination release-assets
+          TARBALL=$(ls release-assets/*.tgz)
+          echo "tarball=${TARBALL}" >> "$GITHUB_OUTPUT"
+          echo "Packed: ${TARBALL}"
+
+      - name: Upload asset to GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          TARBALL: ${{ steps.pack.outputs.tarball }}
+        run: |
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            gh release upload "${TAG}" "${TARBALL}" --clobber
+          else
+            EXTRA_ARGS=()
+            if [[ "${TAG}" == *-* ]]; then
+              EXTRA_ARGS+=(--prerelease)
+            fi
+            gh release create "${TAG}" "${TARBALL}" --title "${TAG}" --generate-notes "${EXTRA_ARGS[@]}"
+          fi
